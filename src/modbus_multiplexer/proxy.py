@@ -1,0 +1,282 @@
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import Protocol
+
+from pymodbus.constants import ExcCodes
+
+LOG = logging.getLogger(__name__)
+
+READ_HOLDING_REGISTERS = 0x03
+READ_INPUT_REGISTERS = 0x04
+
+
+class ProxyError(Exception):
+    """Base proxy error."""
+
+
+class ProxyQueueFullError(ProxyError):
+    """Raised when the RTU request queue is full."""
+
+
+class UnsupportedFunctionError(ProxyError):
+    """Raised when a Modbus function code is not supported."""
+
+
+class RtuResponse(Protocol):
+    registers: list[int]
+
+    def isError(self) -> bool: ...
+
+
+class AsyncRtuClient(Protocol):
+    async def connect(self) -> bool: ...
+    async def close(self) -> None: ...
+    async def read_holding_registers(
+        self,
+        address: int,
+        count: int,
+        *,
+        device_id: int,
+    ) -> RtuResponse: ...
+    async def read_input_registers(
+        self,
+        address: int,
+        count: int,
+        *,
+        device_id: int,
+    ) -> RtuResponse: ...
+
+
+@dataclass(slots=True)
+class QueuedReadRequest:
+    func_code: int
+    address: int
+    count: int
+    device_id: int
+    future: asyncio.Future[list[int] | ExcCodes]
+    enqueued_at: float
+
+
+class ModbusProxyDispatcher:
+    """Serialize all RTU access behind a single async worker."""
+
+    def __init__(
+        self,
+        client: AsyncRtuClient,
+        *,
+        queue_size: int = 100,
+        remote_device_id: int | None = None,
+    ) -> None:
+        self._client = client
+        self._queue: asyncio.Queue[QueuedReadRequest | None] = asyncio.Queue(
+            maxsize=queue_size
+        )
+        self._remote_device_id = remote_device_id
+        self._worker_task: asyncio.Task[None] | None = None
+        self._started = False
+
+    async def start(self) -> None:
+        if self._started:
+            return
+        connected = await self._client.connect()
+        if not connected:
+            raise ConnectionError("Failed to connect RTU client")
+        self._worker_task = asyncio.create_task(self._worker(), name="rtu-worker")
+        self._started = True
+        LOG.info("RTU dispatcher started")
+
+    async def stop(self) -> None:
+        if not self._started:
+            return
+        await self._queue.put(None)
+        assert self._worker_task is not None
+        await self._worker_task
+        await self._client.close()
+        self._worker_task = None
+        self._started = False
+        LOG.info("RTU dispatcher stopped")
+
+    async def submit(
+        self,
+        *,
+        func_code: int,
+        address: int,
+        count: int,
+        device_id: int,
+    ) -> list[int] | ExcCodes:
+        if not self._started:
+            raise RuntimeError("Dispatcher has not been started")
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[list[int] | ExcCodes] = loop.create_future()
+        request = QueuedReadRequest(
+            func_code=func_code,
+            address=address,
+            count=count,
+            device_id=device_id,
+            future=future,
+            enqueued_at=time.monotonic(),
+        )
+        try:
+            self._queue.put_nowait(request)
+        except asyncio.QueueFull as exc:
+            raise ProxyQueueFullError("RTU request queue is full") from exc
+        return await future
+
+    async def _worker(self) -> None:
+        while True:
+            request = await self._queue.get()
+            try:
+                if request is None:
+                    return
+                result = await self._execute(request)
+                if not request.future.cancelled():
+                    request.future.set_result(result)
+            except Exception as exc:
+                if request is not None and not request.future.cancelled():
+                    request.future.set_exception(exc)
+            finally:
+                self._queue.task_done()
+
+    async def _execute(self, request: QueuedReadRequest) -> list[int] | ExcCodes:
+        target_device_id = (
+            self._remote_device_id
+            if self._remote_device_id is not None
+            else request.device_id
+        )
+        started_at = time.monotonic()
+        LOG.debug(
+            "Dispatching func=%s address=%s count=%s request_device_id=%s target_device_id=%s queue_wait=%.4fs",
+            request.func_code,
+            request.address,
+            request.count,
+            request.device_id,
+            target_device_id,
+            started_at - request.enqueued_at,
+        )
+
+        response = await self._perform_read(
+            func_code=request.func_code,
+            address=request.address,
+            count=request.count,
+            device_id=target_device_id,
+        )
+
+        duration = time.monotonic() - started_at
+        if response.isError():
+            code = self._extract_exception_code(response)
+            LOG.warning(
+                "RTU exception func=%s address=%s count=%s device_id=%s code=%s duration=%.4fs",
+                request.func_code,
+                request.address,
+                request.count,
+                target_device_id,
+                code,
+                duration,
+            )
+            return code
+
+        LOG.info(
+            "RTU read func=%s address=%s count=%s device_id=%s duration=%.4fs",
+            request.func_code,
+            request.address,
+            request.count,
+            target_device_id,
+            duration,
+        )
+        return list(response.registers)
+
+    async def _perform_read(
+        self,
+        *,
+        func_code: int,
+        address: int,
+        count: int,
+        device_id: int,
+    ) -> RtuResponse:
+        if func_code == READ_HOLDING_REGISTERS:
+            return await self._client.read_holding_registers(
+                address=address,
+                count=count,
+                device_id=device_id,
+            )
+        if func_code == READ_INPUT_REGISTERS:
+            return await self._client.read_input_registers(
+                address=address,
+                count=count,
+                device_id=device_id,
+            )
+        raise UnsupportedFunctionError(f"Unsupported function code: {func_code}")
+
+    @staticmethod
+    def _extract_exception_code(response: object) -> ExcCodes:
+        exception_code = getattr(response, "exception_code", None)
+        if exception_code is None:
+            return ExcCodes.DEVICE_FAILURE
+        try:
+            return ExcCodes(exception_code)
+        except ValueError:
+            return ExcCodes.DEVICE_FAILURE
+
+
+class ProxyDeviceContext:
+    """Expose RTU-backed reads through the PyModbus datastore interface."""
+
+    def __init__(self, dispatcher: ModbusProxyDispatcher) -> None:
+        self._dispatcher = dispatcher
+
+    async def async_getValues(
+        self,
+        func_code: int,
+        address: int,
+        count: int = 1,
+        *,
+        device_id: int = 1,
+    ) -> list[int] | ExcCodes:
+        if count <= 0:
+            return ExcCodes.ILLEGAL_VALUE
+        if func_code not in (READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS):
+            return ExcCodes.ILLEGAL_FUNCTION
+
+        try:
+            return await self._dispatcher.submit(
+                func_code=func_code,
+                address=address,
+                count=count,
+                device_id=device_id,
+            )
+        except ProxyQueueFullError:
+            LOG.warning("Rejecting request because the RTU queue is full")
+            return ExcCodes.DEVICE_BUSY
+        except TimeoutError:
+            LOG.exception("Timed out waiting for RTU response")
+            return ExcCodes.GATEWAY_NO_RESPONSE
+        except ConnectionError:
+            LOG.exception("RTU connection failure")
+            return ExcCodes.GATEWAY_PATH_UNAVIABLE
+        except UnsupportedFunctionError:
+            return ExcCodes.ILLEGAL_FUNCTION
+        except Exception:
+            LOG.exception("Unexpected RTU proxy failure")
+            return ExcCodes.DEVICE_FAILURE
+
+    async def async_setValues(
+        self,
+        func_code: int,
+        address: int,
+        values: list[int] | list[bool],
+        *,
+        device_id: int = 1,
+    ) -> ExcCodes:
+        del device_id  # unused
+
+        LOG.warning(
+            "Write function rejected func=%s address=%s values=%s",
+            func_code,
+            address,
+            values,
+        )
+        return ExcCodes.ILLEGAL_FUNCTION

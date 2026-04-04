@@ -1,0 +1,203 @@
+import asyncio
+import unittest
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+
+from modbus_multiplexer.proxy import (
+    READ_HOLDING_REGISTERS,
+    READ_INPUT_REGISTERS,
+    ExcCodes,
+    ModbusProxyDispatcher,
+    ProxyDeviceContext,
+    ProxyQueueFullError,
+)
+
+
+@dataclass
+class FakeResponse:
+    registers: list[int]
+    exception_code: int | None = None
+
+    def isError(self) -> bool:
+        return self.exception_code is not None
+
+
+class FakeRtuClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, int, int]] = []
+        self.active_calls = 0
+        self.max_active_calls = 0
+        self.connected = False
+        self.closed = False
+        self._delay = asyncio.Event()
+        self._delay.set()
+        self.read_holding_override: (
+            Callable[[int, int, int], Awaitable[FakeResponse]] | None
+        ) = None
+        self.response_factory = lambda _, address, count, device_id: FakeResponse(
+            registers=[address + count + device_id]
+        )
+
+    async def connect(self) -> bool:
+        self.connected = True
+        return True
+
+    async def close(self) -> None:
+        self.closed = True
+
+    async def read_holding_registers(
+        self, address: int, count: int, *, device_id: int
+    ) -> FakeResponse:
+        if self.read_holding_override is not None:
+            return await self.read_holding_override(address, count, device_id)
+        return await self._read("holding", address, count, device_id)
+
+    async def read_input_registers(
+        self, address: int, count: int, *, device_id: int
+    ) -> FakeResponse:
+        return await self._read("input", address, count, device_id)
+
+    async def _read(
+        self, method: str, address: int, count: int, device_id: int
+    ) -> FakeResponse:
+        self.calls.append((method, address, count, device_id))
+        self.active_calls += 1
+        self.max_active_calls = max(self.max_active_calls, self.active_calls)
+        try:
+            await self._delay.wait()
+            return self.response_factory(method, address, count, device_id)
+        finally:
+            self.active_calls -= 1
+
+
+class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dispatcher_serializes_concurrent_requests(self) -> None:
+        client = FakeRtuClient()
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        await dispatcher.start()
+
+        first = asyncio.create_task(
+            dispatcher.submit(
+                func_code=READ_HOLDING_REGISTERS,
+                address=10,
+                count=2,
+                device_id=7,
+            )
+        )
+        second = asyncio.create_task(
+            dispatcher.submit(
+                func_code=READ_INPUT_REGISTERS,
+                address=20,
+                count=3,
+                device_id=7,
+            )
+        )
+
+        results = await asyncio.gather(first, second)
+        await dispatcher.stop()
+
+        self.assertEqual(results, [[19], [30]])
+        self.assertEqual(client.max_active_calls, 1)
+        self.assertEqual(
+            client.calls,
+            [("holding", 10, 2, 7), ("input", 20, 3, 7)],
+        )
+
+    async def test_dispatcher_can_remap_device_id(self) -> None:
+        client = FakeRtuClient()
+        address = 1
+        count = 1
+        request_device_id = 9
+        remote_device_id = 42
+        expected_registers = [address + count + remote_device_id]
+
+        dispatcher = ModbusProxyDispatcher(
+            client,
+            queue_size=10,
+            remote_device_id=remote_device_id,
+        )
+        await dispatcher.start()
+
+        result = await dispatcher.submit(
+            func_code=READ_HOLDING_REGISTERS,
+            address=address,
+            count=count,
+            device_id=request_device_id,
+        )
+
+        await dispatcher.stop()
+        self.assertEqual(result, expected_registers)
+        self.assertEqual(
+            client.calls,
+            [("holding", address, count, remote_device_id)],
+        )
+
+    async def test_context_returns_exception_code_from_rtu_error(self) -> None:
+        client = FakeRtuClient()
+        client.response_factory = lambda *_args: FakeResponse(
+            registers=[], exception_code=ExcCodes.ILLEGAL_ADDRESS
+        )
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
+
+        await dispatcher.stop()
+        self.assertEqual(result, ExcCodes.ILLEGAL_ADDRESS)
+
+    async def test_context_rejects_unsupported_functions(self) -> None:
+        client = FakeRtuClient()
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(0x06, 5, 1)
+
+        await dispatcher.stop()
+        self.assertEqual(result, ExcCodes.ILLEGAL_FUNCTION)
+        self.assertEqual(client.calls, [])
+
+    async def test_queue_full_is_reported(self) -> None:
+        client = FakeRtuClient()
+        dispatcher = ModbusProxyDispatcher(client, queue_size=1)
+        await dispatcher.start()
+
+        blocker = asyncio.Event()
+
+        async def slow_read(address: int, count: int, device_id: int) -> FakeResponse:
+            await blocker.wait()
+            return FakeResponse(registers=[address + count + device_id])
+
+        client.read_holding_override = slow_read
+        first = asyncio.create_task(
+            dispatcher.submit(
+                func_code=READ_HOLDING_REGISTERS,
+                address=1,
+                count=1,
+                device_id=1,
+            )
+        )
+        await asyncio.sleep(0)
+        pending = asyncio.create_task(
+            dispatcher.submit(
+                func_code=READ_HOLDING_REGISTERS,
+                address=2,
+                count=1,
+                device_id=1,
+            )
+        )
+        await asyncio.sleep(0)
+
+        with self.assertRaises(ProxyQueueFullError):
+            await dispatcher.submit(
+                func_code=READ_HOLDING_REGISTERS,
+                address=3,
+                count=1,
+                device_id=1,
+            )
+
+        blocker.set()
+        self.assertEqual(await first, [3])
+        self.assertEqual(await pending, [4])
+        await dispatcher.stop()
