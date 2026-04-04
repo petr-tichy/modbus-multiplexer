@@ -1,12 +1,17 @@
 import asyncio
 import logging
 from contextlib import suppress
-from typing import cast
+from typing import Protocol, cast
 
 from .config import ProxyConfig
 from .proxy import AsyncRtuClient, ProxyDeviceContext
 
 LOG = logging.getLogger(__name__)
+
+
+class AsyncServer(Protocol):
+    async def serve_forever(self, *, background: bool = False) -> None: ...
+    async def shutdown(self) -> None: ...
 
 
 class PymodbusSerialClientAdapter(AsyncRtuClient):
@@ -61,7 +66,7 @@ class PymodbusSerialClientAdapter(AsyncRtuClient):
 
 
 class ProxyServerContext:
-    """Server context that preserves the incoming TCP unit id."""
+    """Server context that preserves the incoming client unit id."""
 
     def __init__(self, device_context: ProxyDeviceContext) -> None:
         self._device_context = device_context
@@ -101,7 +106,7 @@ class ProxyServerContext:
 async def serve_proxy(config: ProxyConfig) -> None:
     from pymodbus.datastore import ModbusServerContext
     from pymodbus.framer import FramerType
-    from pymodbus.server import ModbusTcpServer
+    from pymodbus.server import ModbusSerialServer, ModbusTcpServer
 
     logging.basicConfig(
         level=getattr(logging, config.log_level.upper(), logging.INFO),
@@ -117,31 +122,57 @@ async def serve_proxy(config: ProxyConfig) -> None:
     )
     device_context = ProxyDeviceContext(dispatcher)
     context = cast(ModbusServerContext, ProxyServerContext(device_context))
-    server = ModbusTcpServer(
+    servers: list[AsyncServer] = []
+    tcp_server = ModbusTcpServer(
         context=context,
         address=(config.tcp.host, config.tcp.port),
         framer=(FramerType.SOCKET if config.tcp.protocol == "tcp" else FramerType.RTU),
     )
+    servers.append(cast(AsyncServer, tcp_server))
+
+    if config.listener_serial is not None:
+        serial_listener = config.listener_serial
+        upstream_serial_server = ModbusSerialServer(
+            context=context,
+            framer=FramerType.RTU,
+            port=serial_listener.port,
+            baudrate=serial_listener.baudrate,
+            bytesize=serial_listener.bytesize,
+            parity=serial_listener.parity,
+            stopbits=serial_listener.stopbits,
+            timeout=serial_listener.timeout,
+        )
+        servers.append(cast(AsyncServer, upstream_serial_server))
 
     await dispatcher.start()
     LOG.info(
         (
             "Starting Modbus proxy host=%s port=%s tcp_protocol=%s "
-            "serial_port=%s remote_device_id=%s"
+            "serial_port=%s upstream_serial_port=%s remote_device_id=%s"
         ),
         config.tcp.host,
         config.tcp.port,
         config.tcp.protocol,
         config.serial.port,
+        config.listener_serial.port if config.listener_serial is not None else None,
         config.remote_device_id,
     )
 
+    server_tasks = [
+        asyncio.create_task(server.serve_forever(), name=type(server).__name__)
+        for server in servers
+    ]
+
     try:
-        await server.serve_forever()
+        await asyncio.gather(*server_tasks)
     except asyncio.CancelledError:
         LOG.info("Proxy server cancelled")
         raise
     finally:
-        with suppress(Exception):
-            await server.shutdown()
+        for server in reversed(servers):
+            with suppress(Exception):
+                await server.shutdown()
+        for task in server_tasks:
+            with suppress(Exception):
+                await task
         await dispatcher.stop()

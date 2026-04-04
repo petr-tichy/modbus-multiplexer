@@ -2,7 +2,7 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 
-from .config import ProxyConfig, SerialConfig, TcpConfig
+from .config import ListenerSerialConfig, ProxyConfig, SerialConfig, TcpConfig
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,13 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tcp-host",
         default="0.0.0.0",
-        help="TCP listen address for incoming Modbus TCP clients.",
+        help="TCP listen address for incoming network Modbus clients.",
     )
     parser.add_argument(
         "--tcp-port",
         type=int,
         default=5020,
-        help="TCP listen port for incoming Modbus TCP clients.",
+        help="TCP listen port for incoming network Modbus clients.",
     )
     parser.add_argument(
         "--tcp-protocol",
@@ -65,6 +65,42 @@ def build_parser() -> argparse.ArgumentParser:
             "Protocol to accept on the TCP listener: standard Modbus TCP "
             "or Modbus RTU frames over TCP."
         ),
+    )
+    parser.add_argument(
+        "--listen-serial-port",
+        help=(
+            "Optional second RS-485 interface that accepts incoming Modbus RTU "
+            "requests from an upstream serial client."
+        ),
+    )
+    parser.add_argument(
+        "--listen-baudrate",
+        type=int,
+        default=9600,
+        help="Baud rate for the optional incoming serial listener.",
+    )
+    parser.add_argument(
+        "--listen-bytesize",
+        type=int,
+        default=8,
+        help="Number of data bits for the optional incoming serial listener.",
+    )
+    parser.add_argument(
+        "--listen-parity",
+        default="N",
+        help="Parity mode for the optional incoming serial listener.",
+    )
+    parser.add_argument(
+        "--listen-stopbits",
+        type=int,
+        default=1,
+        help="Stop bits for the optional incoming serial listener.",
+    )
+    parser.add_argument(
+        "--listen-timeout",
+        type=float,
+        default=1.0,
+        help="Read timeout in seconds for the optional incoming serial listener.",
     )
     parser.add_argument(
         "--queue-size",
@@ -97,6 +133,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def parse_args(argv: Sequence[str] | None = None) -> ProxyConfig:
     args = build_parser().parse_args(argv)
+    listener_serial = None
+    if args.listen_serial_port:
+        listener_serial = ListenerSerialConfig(
+            port=args.listen_serial_port,
+            baudrate=args.listen_baudrate,
+            bytesize=args.listen_bytesize,
+            parity=args.listen_parity,
+            stopbits=args.listen_stopbits,
+            timeout=args.listen_timeout,
+        )
+
     return ProxyConfig(
         serial=SerialConfig(
             port=args.serial_port,
@@ -111,6 +158,7 @@ def parse_args(argv: Sequence[str] | None = None) -> ProxyConfig:
             port=args.tcp_port,
             protocol=args.tcp_protocol,
         ),
+        listener_serial=listener_serial,
         queue_size=args.queue_size,
         remote_device_id=args.remote_device_id,
         log_level=args.log_level,
