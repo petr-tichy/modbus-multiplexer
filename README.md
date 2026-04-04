@@ -1,6 +1,6 @@
-# Modbus TCP to RTU Proxy
+# Modbus TCP or RTU-over-TCP to RTU Proxy
 
-An async Python proxy that accepts multiple Modbus TCP clients and forwards supported requests to a single Modbus RTU device through one serialized worker. The current implementation is read-only and supports Modbus function codes `0x03` (Read Holding Registers) and `0x04` (Read Input Registers).
+An async Python proxy that accepts either Modbus TCP or Modbus RTU-over-TCP clients and forwards supported requests to a Modbus RTU bus through one serialized worker. The current implementation is read-only and supports Modbus function codes `0x03` (Read Holding Registers) and `0x04` (Read Input Registers).
 
 ## QuickStart
 
@@ -20,6 +20,7 @@ uv run modbus-multiplexer \
   --baudrate 9600 \
   --parity N \
   --stopbits 1 \
+  --tcp-protocol tcp \
   --tcp-host 0.0.0.0 \
   --tcp-port 5020
 ```
@@ -32,14 +33,24 @@ uv run modbus-multiplexer \
   --remote-device-id 1
 ```
 
+Example for clients that send Modbus RTU frames over a TCP socket:
+
+```bash
+uv run modbus-multiplexer \
+  --serial-port /dev/ttyUSB0 \
+  --tcp-protocol rtu-over-tcp \
+  --tcp-port 502
+```
+
 If `--remote-device-id` is not provided, the proxy forwards the incoming TCP unit id to the RTU side.
 
-### 3. Point your Modbus TCP client at the proxy
+### 3. Point your client at the proxy
 
 Use:
 
 - host: the machine running this service
 - port: `5020` by default
+- protocol: `tcp` by default, or `rtu-over-tcp` when `--tcp-protocol rtu-over-tcp` is set
 - function codes: `0x03` and `0x04`
 
 ### 4. Run checks
@@ -67,6 +78,7 @@ Available options:
 - `--timeout`: RTU request timeout in seconds, default `1.0`
 - `--tcp-host`: TCP listen address, default `0.0.0.0`
 - `--tcp-port`: TCP listen port, default `5020`
+- `--tcp-protocol`: incoming protocol on the TCP listener, `tcp` or `rtu-over-tcp`, default `tcp`
 - `--queue-size`: maximum pending RTU requests, default `100`
 - `--remote-device-id`: optional fixed RTU unit id
 - `--connect-retries`: PyModbus serial reconnect retries, default `3`
@@ -91,8 +103,8 @@ Key modules:
 
 Request flow:
 
-1. a Modbus TCP client sends a read request
-2. the TCP server passes datastore access into the proxy context
+1. a Modbus TCP or RTU-over-TCP client sends a read request
+2. the TCP listener decodes the request with the configured PyModbus framer and passes datastore access into the proxy context
 3. the proxy context enqueues the request for the RTU worker
 4. the worker performs exactly one RTU operation at a time
 5. registers or Modbus exception codes are returned to the TCP client

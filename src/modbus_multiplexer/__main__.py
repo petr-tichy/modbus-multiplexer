@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from collections.abc import Sequence
 
 from .config import ProxyConfig, SerialConfig, TcpConfig
 
@@ -7,8 +8,8 @@ from .config import ProxyConfig, SerialConfig, TcpConfig
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Run a Modbus TCP server that forwards supported read requests "
-            "to a single Modbus RTU device through one serialized worker."
+            "Run a Modbus server over TCP that forwards supported read requests "
+            "to a Modbus RTU bus through one serialized worker."
         )
     )
     parser.add_argument(
@@ -57,6 +58,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="TCP listen port for incoming Modbus TCP clients.",
     )
     parser.add_argument(
+        "--tcp-protocol",
+        choices=("tcp", "rtu-over-tcp"),
+        default="tcp",
+        help=(
+            "Protocol to accept on the TCP listener: standard Modbus TCP "
+            "or Modbus RTU frames over TCP."
+        ),
+    )
+    parser.add_argument(
         "--queue-size",
         type=int,
         default=100,
@@ -85,8 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_args() -> ProxyConfig:
-    args = build_parser().parse_args()
+def parse_args(argv: Sequence[str] | None = None) -> ProxyConfig:
+    args = build_parser().parse_args(argv)
     return ProxyConfig(
         serial=SerialConfig(
             port=args.serial_port,
@@ -96,7 +106,11 @@ def parse_args() -> ProxyConfig:
             stopbits=args.stopbits,
             timeout=args.timeout,
         ),
-        tcp=TcpConfig(host=args.tcp_host, port=args.tcp_port),
+        tcp=TcpConfig(
+            host=args.tcp_host,
+            port=args.tcp_port,
+            protocol=args.tcp_protocol,
+        ),
         queue_size=args.queue_size,
         remote_device_id=args.remote_device_id,
         log_level=args.log_level,

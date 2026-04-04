@@ -2,7 +2,6 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from enum import IntEnum
 from typing import Protocol
 
 from pymodbus.constants import ExcCodes

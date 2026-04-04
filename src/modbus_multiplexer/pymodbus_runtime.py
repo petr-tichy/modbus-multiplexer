@@ -100,6 +100,7 @@ class ProxyServerContext:
 
 async def serve_proxy(config: ProxyConfig) -> None:
     from pymodbus.datastore import ModbusServerContext
+    from pymodbus.framer import FramerType
     from pymodbus.server import ModbusTcpServer
 
     logging.basicConfig(
@@ -117,14 +118,20 @@ async def serve_proxy(config: ProxyConfig) -> None:
     device_context = ProxyDeviceContext(dispatcher)
     context = cast(ModbusServerContext, ProxyServerContext(device_context))
     server = ModbusTcpServer(
-        context=context, address=(config.tcp.host, config.tcp.port)
+        context=context,
+        address=(config.tcp.host, config.tcp.port),
+        framer=(FramerType.SOCKET if config.tcp.protocol == "tcp" else FramerType.RTU),
     )
 
     await dispatcher.start()
     LOG.info(
-        "Starting Modbus TCP proxy host=%s port=%s serial_port=%s remote_device_id=%s",
+        (
+            "Starting Modbus proxy host=%s port=%s tcp_protocol=%s "
+            "serial_port=%s remote_device_id=%s"
+        ),
         config.tcp.host,
         config.tcp.port,
+        config.tcp.protocol,
         config.serial.port,
         config.remote_device_id,
     )
