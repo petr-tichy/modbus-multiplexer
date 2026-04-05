@@ -140,3 +140,7 @@ Error handling behavior:
 ### Development Notes
 
 The implementation guidance for future changes is documented in [`AGENT.md`](AGENT.md).
+
+### AI Disclosure
+
+All code in this project was generated with AI assistance and then reviewed by a human maintainer.
