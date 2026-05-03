@@ -12,3 +12,6 @@ wheels/
 /.direnv/
 .envrc
 .env
+
+# misc files
+.projectile
