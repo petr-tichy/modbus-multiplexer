@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from contextlib import suppress
-from typing import Protocol
+from typing import Protocol, cast
 
 from pymodbus.datastore import ModbusServerContext
 

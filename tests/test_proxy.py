@@ -134,7 +134,7 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_context_returns_exception_code_from_rtu_error(self) -> None:
         client = FakeRtuClient()
-        client.response_factory = lambda *_args: FakeResponse(
+        client.response_factory = lambda _, address, count, device_id: FakeResponse(
             registers=[], exception_code=ExcCodes.ILLEGAL_ADDRESS
         )
         dispatcher = ModbusProxyDispatcher(client, queue_size=10)
