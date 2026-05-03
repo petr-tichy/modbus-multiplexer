@@ -1,7 +1,9 @@
 import asyncio
 import logging
 from contextlib import suppress
-from typing import Protocol, cast
+from typing import Protocol
+
+from pymodbus.datastore import ModbusServerContext
 
 from .config import ProxyConfig
 from .proxy import AsyncRtuClient, ProxyDeviceContext
@@ -65,10 +67,11 @@ class PymodbusSerialClientAdapter(AsyncRtuClient):
         )
 
 
-class ProxyServerContext:
+class ProxyServerContext(ModbusServerContext):
     """Server context that preserves the incoming client unit id."""
 
     def __init__(self, device_context: ProxyDeviceContext) -> None:
+        super().__init__()
         self._device_context = device_context
 
     async def async_getValues(
@@ -104,7 +107,6 @@ class ProxyServerContext:
 
 
 async def serve_proxy(config: ProxyConfig) -> None:
-    from pymodbus.datastore import ModbusServerContext
     from pymodbus.framer import FramerType
     from pymodbus.server import ModbusSerialServer, ModbusTcpServer
 
@@ -121,7 +123,7 @@ async def serve_proxy(config: ProxyConfig) -> None:
         remote_device_id=config.remote_device_id,
     )
     device_context = ProxyDeviceContext(dispatcher)
-    context = cast(ModbusServerContext, ProxyServerContext(device_context))
+    context = ProxyServerContext(device_context)
     servers: list[AsyncServer] = []
     tcp_server = ModbusTcpServer(
         context=context,
