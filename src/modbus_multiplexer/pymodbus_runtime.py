@@ -5,7 +5,7 @@ from typing import Protocol, cast
 
 from pymodbus.datastore import ModbusServerContext
 
-from .config import ProxyConfig
+from .config import ProxyConfig, SerialListenerConfig, TcpListenerConfig
 from .proxy import AsyncRtuClient, ProxyDeviceContext
 
 LOG = logging.getLogger(__name__)
@@ -24,13 +24,13 @@ class PymodbusSerialClientAdapter(AsyncRtuClient):
         from pymodbus.framer import FramerType
 
         self._client = AsyncModbusSerialClient(
-            port=config.serial.port,
+            port=config.downstream.port,
             framer=FramerType.RTU,
-            baudrate=config.serial.baudrate,
-            bytesize=config.serial.bytesize,
-            parity=config.serial.parity,
-            stopbits=config.serial.stopbits,
-            timeout=config.serial.timeout,
+            baudrate=config.downstream.baudrate,
+            bytesize=config.downstream.bytesize,
+            parity=config.downstream.parity,
+            stopbits=config.downstream.stopbits,
+            timeout=config.downstream.timeout,
             retries=config.connect_retries,
         )
 
@@ -125,38 +125,35 @@ async def serve_proxy(config: ProxyConfig) -> None:
     device_context = ProxyDeviceContext(dispatcher)
     context = ProxyServerContext(device_context)
     servers: list[AsyncServer] = []
-    tcp_server = ModbusTcpServer(
-        context=context,
-        address=(config.tcp.host, config.tcp.port),
-        framer=(FramerType.SOCKET if config.tcp.protocol == "tcp" else FramerType.RTU),
-    )
-    servers.append(cast(AsyncServer, tcp_server))
 
-    if config.listener_serial is not None:
-        serial_listener = config.listener_serial
-        upstream_serial_server = ModbusSerialServer(
-            context=context,
-            framer=FramerType.RTU,
-            port=serial_listener.port,
-            baudrate=serial_listener.baudrate,
-            bytesize=serial_listener.bytesize,
-            parity=serial_listener.parity,
-            stopbits=serial_listener.stopbits,
-            timeout=serial_listener.timeout,
-        )
-        servers.append(cast(AsyncServer, upstream_serial_server))
+    for listener in config.listeners:
+        if isinstance(listener, TcpListenerConfig):
+            tcp_server = ModbusTcpServer(
+                context=context,
+                address=(listener.host, listener.port),
+                framer=(
+                    FramerType.SOCKET if listener.protocol == "tcp" else FramerType.RTU
+                ),
+            )
+            servers.append(cast(AsyncServer, tcp_server))
+        elif isinstance(listener, SerialListenerConfig):
+            upstream_serial_server = ModbusSerialServer(
+                context=context,
+                framer=FramerType.RTU,
+                port=listener.port,
+                baudrate=listener.baudrate,
+                bytesize=listener.bytesize,
+                parity=listener.parity,
+                stopbits=listener.stopbits,
+                timeout=listener.timeout,
+            )
+            servers.append(cast(AsyncServer, upstream_serial_server))
 
     await dispatcher.start()
     LOG.info(
-        (
-            "Starting Modbus proxy host=%s port=%s tcp_protocol=%s "
-            "serial_port=%s upstream_serial_port=%s remote_device_id=%s"
-        ),
-        config.tcp.host,
-        config.tcp.port,
-        config.tcp.protocol,
-        config.serial.port,
-        config.listener_serial.port if config.listener_serial is not None else None,
+        "Starting Modbus proxy downstream_port=%s listeners=%s remote_device_id=%s",
+        config.downstream.port,
+        [listener.name for listener in config.listeners],
         config.remote_device_id,
     )
 

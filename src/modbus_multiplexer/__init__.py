@@ -1,13 +1,20 @@
 """Modbus proxy frontends to an RTU bus."""
 
-from .config import ListenerSerialConfig, ProxyConfig, SerialConfig, TcpConfig
+from .config import (
+    ListenerConfig,
+    ProxyConfig,
+    SerialConfig,
+    SerialListenerConfig,
+    TcpListenerConfig,
+)
 from .proxy import ModbusProxyDispatcher, ProxyDeviceContext
 
 __all__ = [
-    "ListenerSerialConfig",
+    "ListenerConfig",
     "ModbusProxyDispatcher",
     "ProxyConfig",
     "ProxyDeviceContext",
     "SerialConfig",
-    "TcpConfig",
+    "SerialListenerConfig",
+    "TcpListenerConfig",
 ]
