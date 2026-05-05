@@ -3,6 +3,8 @@ import unittest
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+from pymodbus.exceptions import ConnectionException, ModbusIOException
+
 from modbus_multiplexer.proxy import (
     READ_HOLDING_REGISTERS,
     READ_INPUT_REGISTERS,
@@ -145,6 +147,46 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
 
         await dispatcher.stop()
         self.assertEqual(result, ExcCodes.ILLEGAL_ADDRESS)
+
+    async def test_context_maps_modbus_io_exception_to_gateway_no_response(
+        self,
+    ) -> None:
+        client = FakeRtuClient()
+
+        async def failing_read(
+            address: int, count: int, device_id: int
+        ) -> FakeResponse:
+            raise ModbusIOException("No response received after 3 retries")
+
+        client.read_holding_override = failing_read
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
+
+        await dispatcher.stop()
+        self.assertEqual(result, ExcCodes.GATEWAY_NO_RESPONSE)
+
+    async def test_context_maps_pymodbus_connection_exception_to_gateway_path(
+        self,
+    ) -> None:
+        client = FakeRtuClient()
+
+        async def failing_read(
+            address: int, count: int, device_id: int
+        ) -> FakeResponse:
+            raise ConnectionException("not connected")
+
+        client.read_holding_override = failing_read
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
+
+        await dispatcher.stop()
+        self.assertEqual(result, ExcCodes.GATEWAY_PATH_UNAVIABLE)
 
     async def test_context_rejects_unsupported_functions(self) -> None:
         client = FakeRtuClient()

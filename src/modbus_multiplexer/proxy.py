@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pymodbus.constants import ExcCodes
+from pymodbus.exceptions import ConnectionException, ModbusIOException
 
 LOG = logging.getLogger(__name__)
 
@@ -253,7 +254,13 @@ class ProxyDeviceContext:
         except TimeoutError:
             LOG.exception("Timed out waiting for RTU response")
             return ExcCodes.GATEWAY_NO_RESPONSE
+        except ModbusIOException:
+            LOG.exception("No usable RTU response")
+            return ExcCodes.GATEWAY_NO_RESPONSE
         except ConnectionError:
+            LOG.exception("RTU connection failure")
+            return ExcCodes.GATEWAY_PATH_UNAVIABLE
+        except ConnectionException:
             LOG.exception("RTU connection failure")
             return ExcCodes.GATEWAY_PATH_UNAVIABLE
         except UnsupportedFunctionError:
