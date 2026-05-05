@@ -52,6 +52,7 @@ class AsyncRtuClient(Protocol):
 
 @dataclass(slots=True)
 class QueuedReadRequest:
+    source: str
     func_code: int
     address: int
     count: int
@@ -69,12 +70,14 @@ class ModbusProxyDispatcher:
         *,
         queue_size: int = 100,
         remote_device_id: int | None = None,
+        target: str = "downstream",
     ) -> None:
         self._client = client
         self._queue: asyncio.Queue[QueuedReadRequest | None] = asyncio.Queue(
             maxsize=queue_size
         )
         self._remote_device_id = remote_device_id
+        self._target = target
         self._worker_task: asyncio.Task[None] | None = None
         self._started = False
 
@@ -102,6 +105,7 @@ class ModbusProxyDispatcher:
     async def submit(
         self,
         *,
+        source: str = "unknown",
         func_code: int,
         address: int,
         count: int,
@@ -113,6 +117,7 @@ class ModbusProxyDispatcher:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[list[int] | ExcCodes] = loop.create_future()
         request = QueuedReadRequest(
+            source=source,
             func_code=func_code,
             address=address,
             count=count,
@@ -149,7 +154,9 @@ class ModbusProxyDispatcher:
         )
         started_at = time.monotonic()
         LOG.debug(
-            "Dispatching func=%s address=%s count=%s request_device_id=%s target_device_id=%s queue_wait=%.4fs",
+            "Dispatching source=%s target=%s func=%s address=%s count=%s request_device_id=%s target_device_id=%s queue_wait=%.4fs",
+            request.source,
+            self._target,
             request.func_code,
             request.address,
             request.count,
@@ -169,7 +176,9 @@ class ModbusProxyDispatcher:
         if response.isError():
             code = self._extract_exception_code(response)
             LOG.warning(
-                "RTU exception func=%s address=%s count=%s device_id=%s code=%s duration=%.4fs",
+                "RTU exception source=%s target=%s func=%s address=%s count=%s device_id=%s code=%s duration=%.4fs",
+                request.source,
+                self._target,
                 request.func_code,
                 request.address,
                 request.count,
@@ -180,7 +189,9 @@ class ModbusProxyDispatcher:
             return code
 
         LOG.info(
-            "RTU read func=%s address=%s count=%s device_id=%s duration=%.4fs",
+            "RTU read source=%s target=%s func=%s address=%s count=%s device_id=%s duration=%.4fs",
+            request.source,
+            self._target,
             request.func_code,
             request.address,
             request.count,
@@ -225,8 +236,14 @@ class ModbusProxyDispatcher:
 class ProxyDeviceContext:
     """Expose RTU-backed reads through the PyModbus datastore interface."""
 
-    def __init__(self, dispatcher: ModbusProxyDispatcher) -> None:
+    def __init__(
+        self,
+        dispatcher: ModbusProxyDispatcher,
+        *,
+        source: str = "unknown",
+    ) -> None:
         self._dispatcher = dispatcher
+        self._source = source
 
     async def async_getValues(
         self,
@@ -243,30 +260,37 @@ class ProxyDeviceContext:
 
         try:
             return await self._dispatcher.submit(
+                source=self._source,
                 func_code=func_code,
                 address=address,
                 count=count,
                 device_id=device_id,
             )
         except ProxyQueueFullError:
-            LOG.warning("Rejecting request because the RTU queue is full")
+            LOG.warning(
+                "Rejecting request because the RTU queue is full source=%s",
+                self._source,
+            )
             return ExcCodes.DEVICE_BUSY
         except TimeoutError:
-            LOG.exception("Timed out waiting for RTU response")
+            LOG.exception(
+                "Timed out waiting for RTU response source=%s",
+                self._source,
+            )
             return ExcCodes.GATEWAY_NO_RESPONSE
         except ModbusIOException:
-            LOG.exception("No usable RTU response")
+            LOG.exception("No usable RTU response source=%s", self._source)
             return ExcCodes.GATEWAY_NO_RESPONSE
         except ConnectionError:
-            LOG.exception("RTU connection failure")
+            LOG.exception("RTU connection failure source=%s", self._source)
             return ExcCodes.GATEWAY_PATH_UNAVIABLE
         except ConnectionException:
-            LOG.exception("RTU connection failure")
+            LOG.exception("RTU connection failure source=%s", self._source)
             return ExcCodes.GATEWAY_PATH_UNAVIABLE
         except UnsupportedFunctionError:
             return ExcCodes.ILLEGAL_FUNCTION
         except Exception:
-            LOG.exception("Unexpected RTU proxy failure")
+            LOG.exception("Unexpected RTU proxy failure source=%s", self._source)
             return ExcCodes.DEVICE_FAILURE
 
     async def async_setValues(
@@ -280,7 +304,8 @@ class ProxyDeviceContext:
         del device_id  # unused
 
         LOG.warning(
-            "Write function rejected func=%s address=%s values=%s",
+            "Write function rejected source=%s func=%s address=%s values=%s",
+            self._source,
             func_code,
             address,
             values,

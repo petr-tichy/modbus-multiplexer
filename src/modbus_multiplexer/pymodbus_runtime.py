@@ -121,13 +121,20 @@ async def serve_proxy(config: ProxyConfig) -> None:
         PymodbusSerialClientAdapter(config),
         queue_size=config.queue_size,
         remote_device_id=config.remote_device_id,
+        target=(
+            f"downstream(serial:{config.downstream.port},"
+            f"baudrate={config.downstream.baudrate})"
+        ),
     )
-    device_context = ProxyDeviceContext(dispatcher)
-    context = ProxyServerContext(device_context)
     servers: list[AsyncServer] = []
 
     for listener in config.listeners:
         if isinstance(listener, TcpListenerConfig):
+            source = (
+                f"{listener.name}(tcp:{listener.host}:{listener.port},"
+                f"protocol={listener.protocol})"
+            )
+            context = ProxyServerContext(ProxyDeviceContext(dispatcher, source=source))
             tcp_server = ModbusTcpServer(
                 context=context,
                 address=(listener.host, listener.port),
@@ -137,6 +144,10 @@ async def serve_proxy(config: ProxyConfig) -> None:
             )
             servers.append(cast(AsyncServer, tcp_server))
         elif isinstance(listener, SerialListenerConfig):
+            source = (
+                f"{listener.name}(serial:{listener.port},baudrate={listener.baudrate})"
+            )
+            context = ProxyServerContext(ProxyDeviceContext(dispatcher, source=source))
             upstream_serial_server = ModbusSerialServer(
                 context=context,
                 framer=FramerType.RTU,

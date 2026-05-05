@@ -134,6 +134,35 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
             [("holding", address, count, remote_device_id)],
         )
 
+    async def test_dispatcher_logs_source_and_target(self) -> None:
+        client = FakeRtuClient()
+        dispatcher = ModbusProxyDispatcher(
+            client,
+            queue_size=10,
+            target="downstream(serial:/dev/ttyUSB0,baudrate=57600)",
+        )
+        await dispatcher.start()
+
+        with self.assertLogs("modbus_multiplexer.proxy", level="INFO") as logs:
+            result = await dispatcher.submit(
+                source="upstream(serial:/dev/ttyUSB1,baudrate=38400)",
+                func_code=READ_HOLDING_REGISTERS,
+                address=1,
+                count=1,
+                device_id=1,
+            )
+
+        await dispatcher.stop()
+        self.assertEqual(result, [3])
+        self.assertIn(
+            "source=upstream(serial:/dev/ttyUSB1,baudrate=38400)",
+            logs.output[0],
+        )
+        self.assertIn(
+            "target=downstream(serial:/dev/ttyUSB0,baudrate=57600)",
+            logs.output[0],
+        )
+
     async def test_context_returns_exception_code_from_rtu_error(self) -> None:
         client = FakeRtuClient()
         client.response_factory = lambda _, address, count, device_id: FakeResponse(
