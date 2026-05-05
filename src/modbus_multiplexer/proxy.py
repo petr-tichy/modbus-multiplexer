@@ -165,12 +165,40 @@ class ModbusProxyDispatcher:
             started_at - request.enqueued_at,
         )
 
-        response = await self._perform_read(
-            func_code=request.func_code,
-            address=request.address,
-            count=request.count,
-            device_id=target_device_id,
-        )
+        try:
+            response = await self._perform_read(
+                func_code=request.func_code,
+                address=request.address,
+                count=request.count,
+                device_id=target_device_id,
+            )
+        except TimeoutError as exc:
+            self._log_rtu_failure(
+                "RTU timeout",
+                request,
+                target_device_id,
+                started_at,
+                exc,
+            )
+            return ExcCodes.GATEWAY_NO_RESPONSE
+        except ModbusIOException as exc:
+            self._log_rtu_failure(
+                "No usable RTU response",
+                request,
+                target_device_id,
+                started_at,
+                exc,
+            )
+            return ExcCodes.GATEWAY_NO_RESPONSE
+        except (ConnectionError, ConnectionException) as exc:
+            self._log_rtu_failure(
+                "RTU connection failure",
+                request,
+                target_device_id,
+                started_at,
+                exc,
+            )
+            return ExcCodes.GATEWAY_PATH_UNAVIABLE
 
         duration = time.monotonic() - started_at
         if response.isError():
@@ -199,6 +227,28 @@ class ModbusProxyDispatcher:
             duration,
         )
         return list(response.registers)
+
+    def _log_rtu_failure(
+        self,
+        message: str,
+        request: QueuedReadRequest,
+        target_device_id: int,
+        started_at: float,
+        exc: BaseException,
+    ) -> None:
+        LOG.warning(
+            "%s source=%s target=%s func=%s address=%s count=%s request_device_id=%s target_device_id=%s duration=%.4fs error=%s",
+            message,
+            request.source,
+            self._target,
+            request.func_code,
+            request.address,
+            request.count,
+            request.device_id,
+            target_device_id,
+            time.monotonic() - started_at,
+            exc,
+        )
 
     async def _perform_read(
         self,
@@ -273,19 +323,19 @@ class ProxyDeviceContext:
             )
             return ExcCodes.DEVICE_BUSY
         except TimeoutError:
-            LOG.exception(
+            LOG.warning(
                 "Timed out waiting for RTU response source=%s",
                 self._source,
             )
             return ExcCodes.GATEWAY_NO_RESPONSE
         except ModbusIOException:
-            LOG.exception("No usable RTU response source=%s", self._source)
+            LOG.warning("No usable RTU response source=%s", self._source)
             return ExcCodes.GATEWAY_NO_RESPONSE
         except ConnectionError:
-            LOG.exception("RTU connection failure source=%s", self._source)
+            LOG.warning("RTU connection failure source=%s", self._source)
             return ExcCodes.GATEWAY_PATH_UNAVIABLE
         except ConnectionException:
-            LOG.exception("RTU connection failure source=%s", self._source)
+            LOG.warning("RTU connection failure source=%s", self._source)
             return ExcCodes.GATEWAY_PATH_UNAVIABLE
         except UnsupportedFunctionError:
             return ExcCodes.ILLEGAL_FUNCTION

@@ -192,10 +192,17 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
         context = ProxyDeviceContext(dispatcher)
         await dispatcher.start()
 
-        result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
+        with self.assertLogs("modbus_multiplexer.proxy", level="WARNING") as logs:
+            result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
 
         await dispatcher.stop()
         self.assertEqual(result, ExcCodes.GATEWAY_NO_RESPONSE)
+        self.assertIn("No usable RTU response", logs.output[0])
+        self.assertIn("source=unknown", logs.output[0])
+        self.assertIn("target=downstream", logs.output[0])
+        self.assertIn("func=3", logs.output[0])
+        self.assertIn("address=12", logs.output[0])
+        self.assertIn("count=2", logs.output[0])
 
     async def test_context_maps_pymodbus_connection_exception_to_gateway_path(
         self,
