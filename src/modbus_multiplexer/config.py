@@ -46,6 +46,7 @@ class ProxyConfig:
     queue_size: int = 100
     remote_device_id: int | None = None
     log_level: str = "INFO"
+    log_frame_checks: bool = False
     connect_retries: int = 3
 
 
@@ -89,6 +90,10 @@ def parse_config(loaded: object) -> ProxyConfig:
         "downstream_options.remote_device_id",
     )
     log_level = _str(logging.get("level", "INFO"), "logging.level")
+    log_frame_checks = _bool(
+        logging.get("frame_checks", False),
+        "logging.frame_checks",
+    )
 
     _validate_listeners(listeners, downstream)
 
@@ -98,6 +103,7 @@ def parse_config(loaded: object) -> ProxyConfig:
         queue_size=queue_size,
         remote_device_id=remote_device_id,
         log_level=log_level,
+        log_frame_checks=log_frame_checks,
         connect_retries=connect_retries,
     )
 
@@ -193,6 +199,12 @@ def _required_list(config: dict[str, Any], key: str) -> list[object]:
 def _str(value: object, field: str) -> str:
     if not isinstance(value, str) or value == "":
         raise ConfigError(f"{field} must be a non-empty string")
+    return value
+
+
+def _bool(value: object, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{field} must be a boolean")
     return value
 
 

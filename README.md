@@ -19,6 +19,7 @@ version: 1
 
 logging:
   level: INFO
+  frame_checks: false
 
 queue:
   size: 100
@@ -112,6 +113,7 @@ Configuration keys:
 
 - `version`: config format version, currently `1`
 - `logging.level`: Python logging level, default `INFO`
+- `logging.frame_checks`: include PyModbus RTU frame-check debug logs, default `false`
 - `queue.size`: maximum pending RTU requests, default `100`
 - `downstream`: required downstream serial RTU bus settings
 - `downstream.port`: serial device path, required

@@ -9,6 +9,7 @@ from .config import ProxyConfig, SerialListenerConfig, TcpListenerConfig
 from .proxy import AsyncRtuClient, ProxyDeviceContext
 
 LOG = logging.getLogger(__name__)
+PYMODBUS_MISSED_FRAME_CHECK_MESSAGE = "Frame check failed"
 
 
 class AsyncServer(Protocol):
@@ -67,6 +68,45 @@ class PymodbusSerialClientAdapter(AsyncRtuClient):
         )
 
 
+class SuppressPymodbusMissedFrameChecks(logging.Filter):
+    """Drop noisy PyModbus RTU frame-hunting debug messages."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.DEBUG:
+            return True
+        if not record.name.startswith("pymodbus"):
+            return True
+        return PYMODBUS_MISSED_FRAME_CHECK_MESSAGE not in record.getMessage()
+
+
+def _configure_logging(log_level: str, *, frame_checks: bool) -> None:
+    logging.basicConfig(
+        level=getattr(logging, log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
+    pymodbus_logger = logging.getLogger("pymodbus.logging")
+    pymodbus_logger.filters = [
+        log_filter
+        for log_filter in pymodbus_logger.filters
+        if not isinstance(log_filter, SuppressPymodbusMissedFrameChecks)
+    ]
+    for handler in logging.getLogger().handlers:
+        handler.filters = [
+            log_filter
+            for log_filter in handler.filters
+            if not isinstance(log_filter, SuppressPymodbusMissedFrameChecks)
+        ]
+
+    if frame_checks:
+        return
+
+    frame_filter = SuppressPymodbusMissedFrameChecks()
+    pymodbus_logger.addFilter(frame_filter)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(frame_filter)
+
+
 class ProxyServerContext(ModbusServerContext):
     """Server context that preserves the incoming client unit id."""
 
@@ -110,10 +150,7 @@ async def serve_proxy(config: ProxyConfig) -> None:
     from pymodbus.framer import FramerType
     from pymodbus.server import ModbusSerialServer, ModbusTcpServer
 
-    logging.basicConfig(
-        level=getattr(logging, config.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    _configure_logging(config.log_level, frame_checks=config.log_frame_checks)
 
     from .proxy import ModbusProxyDispatcher
 

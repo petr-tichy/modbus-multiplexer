@@ -17,7 +17,7 @@ class ConfigParsingTests(unittest.TestCase):
         config = parse_config(
             {
                 "version": 1,
-                "logging": {"level": "DEBUG"},
+                "logging": {"level": "DEBUG", "frame_checks": True},
                 "queue": {"size": 25},
                 "downstream_options": {
                     "connect_retries": 5,
@@ -52,6 +52,7 @@ class ConfigParsingTests(unittest.TestCase):
         self.assertEqual(config.connect_retries, 5)
         self.assertEqual(config.remote_device_id, 7)
         self.assertEqual(config.log_level, "DEBUG")
+        self.assertTrue(config.log_frame_checks)
 
         tcp = config.listeners[0]
         serial = config.listeners[1]
@@ -107,3 +108,14 @@ class ConfigParsingTests(unittest.TestCase):
 
         self.assertEqual(config.downstream.port, "/dev/ttyUSB0")
         self.assertEqual(len(config.listeners), 1)
+        self.assertFalse(config.log_frame_checks)
+
+    def test_parse_config_rejects_non_boolean_frame_checks(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "logging.frame_checks"):
+            parse_config(
+                {
+                    "logging": {"frame_checks": "true"},
+                    "downstream": {"port": "/dev/ttyUSB0"},
+                    "listeners": [{"name": "tcp", "type": "tcp"}],
+                }
+            )
