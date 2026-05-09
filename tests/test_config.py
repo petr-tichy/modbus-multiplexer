@@ -19,6 +19,7 @@ class ConfigParsingTests(unittest.TestCase):
                 "version": 1,
                 "logging": {"level": "DEBUG", "frame_checks": True},
                 "queue": {"size": 25},
+                "timing": {"response_delay": 0.02},
                 "downstream_options": {
                     "connect_retries": 5,
                     "remote_device_id": 7,
@@ -51,6 +52,7 @@ class ConfigParsingTests(unittest.TestCase):
         self.assertEqual(config.queue_size, 25)
         self.assertEqual(config.connect_retries, 5)
         self.assertEqual(config.remote_device_id, 7)
+        self.assertEqual(config.response_delay, 0.02)
         self.assertEqual(config.log_level, "DEBUG")
         self.assertTrue(config.log_frame_checks)
 
@@ -109,12 +111,23 @@ class ConfigParsingTests(unittest.TestCase):
         self.assertEqual(config.downstream.port, "/dev/ttyUSB0")
         self.assertEqual(len(config.listeners), 1)
         self.assertFalse(config.log_frame_checks)
+        self.assertIsNone(config.response_delay)
 
     def test_parse_config_rejects_non_boolean_frame_checks(self) -> None:
         with self.assertRaisesRegex(ConfigError, "logging.frame_checks"):
             parse_config(
                 {
                     "logging": {"frame_checks": "true"},
+                    "downstream": {"port": "/dev/ttyUSB0"},
+                    "listeners": [{"name": "tcp", "type": "tcp"}],
+                }
+            )
+
+    def test_parse_config_rejects_negative_response_delay(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "timing.response_delay"):
+            parse_config(
+                {
+                    "timing": {"response_delay": -0.1},
                     "downstream": {"port": "/dev/ttyUSB0"},
                     "listeners": [{"name": "tcp", "type": "tcp"}],
                 }

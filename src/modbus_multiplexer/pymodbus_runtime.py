@@ -171,7 +171,13 @@ async def serve_proxy(config: ProxyConfig) -> None:
                 f"{listener.name}(tcp:{listener.host}:{listener.port},"
                 f"protocol={listener.protocol})"
             )
-            context = ProxyServerContext(ProxyDeviceContext(dispatcher, source=source))
+            context = ProxyServerContext(
+                ProxyDeviceContext(
+                    dispatcher,
+                    source=source,
+                    response_delay=config.response_delay,
+                )
+            )
             tcp_server = ModbusTcpServer(
                 context=context,
                 address=(listener.host, listener.port),
@@ -184,7 +190,13 @@ async def serve_proxy(config: ProxyConfig) -> None:
             source = (
                 f"{listener.name}(serial:{listener.port},baudrate={listener.baudrate})"
             )
-            context = ProxyServerContext(ProxyDeviceContext(dispatcher, source=source))
+            context = ProxyServerContext(
+                ProxyDeviceContext(
+                    dispatcher,
+                    source=source,
+                    response_delay=config.response_delay,
+                )
+            )
             upstream_serial_server = ModbusSerialServer(
                 context=context,
                 framer=FramerType.RTU,

@@ -291,9 +291,11 @@ class ProxyDeviceContext:
         dispatcher: ModbusProxyDispatcher,
         *,
         source: str = "unknown",
+        response_delay: float | None = None,
     ) -> None:
         self._dispatcher = dispatcher
         self._source = source
+        self._response_delay = response_delay
 
     async def async_getValues(
         self,
@@ -309,13 +311,16 @@ class ProxyDeviceContext:
             return ExcCodes.ILLEGAL_FUNCTION
 
         try:
-            return await self._dispatcher.submit(
+            result = await self._dispatcher.submit(
                 source=self._source,
                 func_code=func_code,
                 address=address,
                 count=count,
                 device_id=device_id,
             )
+            if self._response_delay is not None:
+                await asyncio.sleep(self._response_delay)
+            return result
         except ProxyQueueFullError:
             LOG.warning(
                 "Rejecting request because the RTU queue is full source=%s",

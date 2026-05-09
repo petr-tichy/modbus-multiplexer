@@ -47,6 +47,7 @@ class ProxyConfig:
     remote_device_id: int | None = None
     log_level: str = "INFO"
     log_frame_checks: bool = False
+    response_delay: float | None = None
     connect_retries: int = 3
 
 
@@ -78,9 +79,14 @@ def parse_config(loaded: object) -> ProxyConfig:
 
     queue = _optional_mapping(config, "queue")
     logging = _optional_mapping(config, "logging")
+    timing = _optional_mapping(config, "timing")
     downstream_options = _optional_mapping(config, "downstream_options")
 
     queue_size = _positive_int(queue.get("size", 100), "queue.size")
+    response_delay = _optional_non_negative_float(
+        timing.get("response_delay"),
+        "timing.response_delay",
+    )
     connect_retries = _non_negative_int(
         downstream_options.get("connect_retries", 3),
         "downstream_options.connect_retries",
@@ -104,6 +110,7 @@ def parse_config(loaded: object) -> ProxyConfig:
         remote_device_id=remote_device_id,
         log_level=log_level,
         log_frame_checks=log_frame_checks,
+        response_delay=response_delay,
         connect_retries=connect_retries,
     )
 
@@ -231,6 +238,14 @@ def _non_negative_int(value: object, field: str) -> int:
 def _positive_float(value: object, field: str) -> float:
     if not isinstance(value, (float, int)) or value <= 0:
         raise ConfigError(f"{field} must be a positive number")
+    return float(value)
+
+
+def _optional_non_negative_float(value: object, field: str) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, (float, int)) or value < 0:
+        raise ConfigError(f"{field} must be a non-negative number")
     return float(value)
 
 

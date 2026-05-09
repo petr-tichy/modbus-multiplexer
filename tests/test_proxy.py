@@ -177,6 +177,19 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
         await dispatcher.stop()
         self.assertEqual(result, ExcCodes.ILLEGAL_ADDRESS)
 
+    async def test_context_applies_response_delay_after_rtu_read(self) -> None:
+        client = FakeRtuClient()
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher, response_delay=0.001)
+        await dispatcher.start()
+
+        started_at = asyncio.get_running_loop().time()
+        result = await context.async_getValues(READ_HOLDING_REGISTERS, 12, 2)
+
+        await dispatcher.stop()
+        self.assertEqual(result, [15])
+        self.assertGreaterEqual(asyncio.get_running_loop().time() - started_at, 0.001)
+
     async def test_context_maps_modbus_io_exception_to_gateway_no_response(
         self,
     ) -> None:

@@ -24,6 +24,9 @@ logging:
 queue:
   size: 100
 
+timing:
+  response_delay: null
+
 downstream_options:
   connect_retries: 3
   remote_device_id: null
@@ -115,6 +118,7 @@ Configuration keys:
 - `logging.level`: Python logging level, default `INFO`
 - `logging.frame_checks`: include PyModbus RTU frame-check debug logs, default `false`
 - `queue.size`: maximum pending RTU requests, default `100`
+- `timing.response_delay`: optional delay in seconds before replying upstream after a downstream read, default `null`
 - `downstream`: required downstream serial RTU bus settings
 - `downstream.port`: serial device path, required
 - `downstream.baudrate`: serial baud rate, default `9600`
