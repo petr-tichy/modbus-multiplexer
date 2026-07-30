@@ -7,6 +7,7 @@ name = "modbus-multiplexer"
 version = "0.1.0"
 description = "Async Modbus TCP-to-RTU proxy with serialized RTU access for multiple TCP clients."
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.10"
 keywords = [
     "modbus",
@@ -19,6 +20,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

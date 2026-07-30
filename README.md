@@ -1,4 +1,25 @@
-# Modbus TCP, RTU-over-TCP, and RTU to RTU Multiplexer
+<div align="center">
+
+<img src="assets/modbus_multiplexer_logo.png" alt="Modbus Multiplexer" width="260">
+
+# Modbus Multiplexer
+
+*Async Modbus TCP, RTU-over-TCP, and RTU-to-RTU proxy with serialized RTU bus access.*
+
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![PyModbus](https://img.shields.io/badge/PyModbus-3.12-2f6f9f)](https://pymodbus.readthedocs.io/)
+[![Docker](https://img.shields.io/badge/Docker-supported-2496ED?logo=docker&logoColor=white)](Dockerfile)
+[![uv](https://img.shields.io/badge/uv-supported-DE5FE9)](https://docs.astral.sh/uv/)
+[![Last commit](https://img.shields.io/github/last-commit/Embedded-Focus/modbus-multiplexer?logo=github)](https://github.com/Embedded-Focus/modbus-multiplexer/commits/main)
+
+**[QuickStart](#quickstart)** ·
+**[Usage](#usage)** ·
+**[Implementation](#implementation)** ·
+**[Development Notes](#development-notes)** ·
+**[AI Disclosure](#ai-disclosure)**
+
+</div>
 
 An async Python proxy that accepts Modbus TCP, Modbus RTU-over-TCP, and Modbus RTU clients on arbitrary upstream listeners, then forwards supported requests to one downstream Modbus RTU bus through one serialized worker. The current implementation is read-only and supports Modbus function codes `0x03` (Read Holding Registers) and `0x04` (Read Input Registers).
 
@@ -174,3 +195,7 @@ The implementation guidance for future changes is documented in [`AGENT.md`](AGE
 ### AI Disclosure
 
 All code in this project was generated with AI assistance and then reviewed by a human maintainer.
+
+## License
+
+[Apache License 2.0](LICENSE)
