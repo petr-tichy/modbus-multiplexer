@@ -9,8 +9,14 @@ from pymodbus.exceptions import ConnectionException, ModbusIOException
 
 LOG = logging.getLogger(__name__)
 
+READ_DISCRETE_INPUTS = 0x02
 READ_HOLDING_REGISTERS = 0x03
 READ_INPUT_REGISTERS = 0x04
+SUPPORTED_READ_FUNCTIONS = frozenset(
+    (READ_DISCRETE_INPUTS, READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS)
+)
+
+ReadResult = list[int] | list[bool]
 
 
 class ProxyError(Exception):
@@ -27,6 +33,7 @@ class UnsupportedFunctionError(ProxyError):
 
 class RtuResponse(Protocol):
     registers: list[int]
+    bits: list[bool]
 
     def isError(self) -> bool: ...
 
@@ -34,6 +41,13 @@ class RtuResponse(Protocol):
 class AsyncRtuClient(Protocol):
     async def connect(self) -> bool: ...
     async def close(self) -> None: ...
+    async def read_discrete_inputs(
+        self,
+        address: int,
+        count: int,
+        *,
+        device_id: int,
+    ) -> RtuResponse: ...
     async def read_holding_registers(
         self,
         address: int,
@@ -57,7 +71,7 @@ class QueuedReadRequest:
     address: int
     count: int
     device_id: int
-    future: asyncio.Future[list[int] | ExcCodes]
+    future: asyncio.Future[ReadResult | ExcCodes]
     enqueued_at: float
 
 
@@ -110,12 +124,12 @@ class ModbusProxyDispatcher:
         address: int,
         count: int,
         device_id: int,
-    ) -> list[int] | ExcCodes:
+    ) -> ReadResult | ExcCodes:
         if not self._started:
             raise RuntimeError("Dispatcher has not been started")
 
         loop = asyncio.get_running_loop()
-        future: asyncio.Future[list[int] | ExcCodes] = loop.create_future()
+        future: asyncio.Future[ReadResult | ExcCodes] = loop.create_future()
         request = QueuedReadRequest(
             source=source,
             func_code=func_code,
@@ -146,7 +160,7 @@ class ModbusProxyDispatcher:
             finally:
                 self._queue.task_done()
 
-    async def _execute(self, request: QueuedReadRequest) -> list[int] | ExcCodes:
+    async def _execute(self, request: QueuedReadRequest) -> ReadResult | ExcCodes:
         target_device_id = (
             self._remote_device_id
             if self._remote_device_id is not None
@@ -226,6 +240,9 @@ class ModbusProxyDispatcher:
             target_device_id,
             duration,
         )
+        if request.func_code == READ_DISCRETE_INPUTS:
+            # Bit responses are padded to a byte boundary; trim to what was asked.
+            return list(response.bits[: request.count])
         return list(response.registers)
 
     def _log_rtu_failure(
@@ -258,6 +275,12 @@ class ModbusProxyDispatcher:
         count: int,
         device_id: int,
     ) -> RtuResponse:
+        if func_code == READ_DISCRETE_INPUTS:
+            return await self._client.read_discrete_inputs(
+                address=address,
+                count=count,
+                device_id=device_id,
+            )
         if func_code == READ_HOLDING_REGISTERS:
             return await self._client.read_holding_registers(
                 address=address,
@@ -304,10 +327,10 @@ class ProxyDeviceContext:
         count: int = 1,
         *,
         device_id: int = 1,
-    ) -> list[int] | ExcCodes:
+    ) -> ReadResult | ExcCodes:
         if count <= 0:
             return ExcCodes.ILLEGAL_VALUE
-        if func_code not in (READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS):
+        if func_code not in SUPPORTED_READ_FUNCTIONS:
             return ExcCodes.ILLEGAL_FUNCTION
 
         try:

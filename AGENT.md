@@ -8,7 +8,7 @@ Current design:
 
 - multiple Modbus TCP clients can connect concurrently
 - all RTU traffic is funneled through a single async queue and one worker
-- the proxy currently supports read-only forwarding for function codes `0x03` and `0x04`
+- the proxy currently supports read-only forwarding for function codes `0x02`, `0x03` and `0x04`
 - writes are intentionally rejected with `ILLEGAL_FUNCTION`
 
 The most important invariant is:
@@ -33,7 +33,7 @@ The most important invariant is:
 
 ## Current Behavior
 
-- `ProxyDeviceContext.async_getValues()` accepts only `0x03` and `0x04`
+- `ProxyDeviceContext.async_getValues()` accepts only `0x02`, `0x03` and `0x04`
 - queue saturation maps to `DEVICE_BUSY`
 - RTU timeouts map to `GATEWAY_NO_RESPONSE`
 - RTU connection failures map to `GATEWAY_PATH_UNAVIABLE`
