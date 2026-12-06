@@ -9,11 +9,13 @@ from pymodbus.exceptions import ConnectionException, ModbusIOException
 
 LOG = logging.getLogger(__name__)
 
+READ_COILS = 0x01
 READ_DISCRETE_INPUTS = 0x02
 READ_HOLDING_REGISTERS = 0x03
 READ_INPUT_REGISTERS = 0x04
-SUPPORTED_READ_FUNCTIONS = frozenset(
-    (READ_DISCRETE_INPUTS, READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS)
+BIT_READ_FUNCTIONS = frozenset((READ_COILS, READ_DISCRETE_INPUTS))
+SUPPORTED_READ_FUNCTIONS = BIT_READ_FUNCTIONS | frozenset(
+    (READ_HOLDING_REGISTERS, READ_INPUT_REGISTERS)
 )
 
 ReadResult = list[int] | list[bool]
@@ -41,6 +43,13 @@ class RtuResponse(Protocol):
 class AsyncRtuClient(Protocol):
     async def connect(self) -> bool: ...
     async def close(self) -> None: ...
+    async def read_coils(
+        self,
+        address: int,
+        count: int,
+        *,
+        device_id: int,
+    ) -> RtuResponse: ...
     async def read_discrete_inputs(
         self,
         address: int,
@@ -240,7 +249,7 @@ class ModbusProxyDispatcher:
             target_device_id,
             duration,
         )
-        if request.func_code == READ_DISCRETE_INPUTS:
+        if request.func_code in BIT_READ_FUNCTIONS:
             # Bit responses are padded to a byte boundary; trim to what was asked.
             return list(response.bits[: request.count])
         return list(response.registers)
@@ -275,6 +284,12 @@ class ModbusProxyDispatcher:
         count: int,
         device_id: int,
     ) -> RtuResponse:
+        if func_code == READ_COILS:
+            return await self._client.read_coils(
+                address=address,
+                count=count,
+                device_id=device_id,
+            )
         if func_code == READ_DISCRETE_INPUTS:
             return await self._client.read_discrete_inputs(
                 address=address,

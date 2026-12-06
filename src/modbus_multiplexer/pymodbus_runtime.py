@@ -41,6 +41,19 @@ class PymodbusSerialClientAdapter(AsyncRtuClient):
     async def close(self) -> None:
         self._client.close()
 
+    async def read_coils(
+        self,
+        address: int,
+        count: int,
+        *,
+        device_id: int,
+    ):
+        return await self._client.read_coils(
+            address=address,
+            count=count,
+            device_id=device_id,
+        )
+
     async def read_discrete_inputs(
         self,
         address: int,

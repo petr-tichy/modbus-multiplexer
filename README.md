@@ -21,7 +21,7 @@
 
 </div>
 
-An async Python proxy that accepts Modbus TCP, Modbus RTU-over-TCP, and Modbus RTU clients on arbitrary upstream listeners, then forwards supported requests to one downstream Modbus RTU bus through one serialized worker. The current implementation is read-only and supports Modbus function codes `0x02` (Read Discrete Inputs), `0x03` (Read Holding Registers) and `0x04` (Read Input Registers).
+An async Python proxy that accepts Modbus TCP, Modbus RTU-over-TCP, and Modbus RTU clients on arbitrary upstream listeners, then forwards supported requests to one downstream Modbus RTU bus through one serialized worker. The current implementation is read-only and supports Modbus function codes `0x01` (Read Coils), `0x02` (Read Discrete Inputs), `0x03` (Read Holding Registers) and `0x04` (Read Input Registers).
 
 ## QuickStart
 
@@ -116,7 +116,7 @@ Use the configured upstream listeners:
 - TCP host and port: configured per TCP listener
 - TCP protocol: `tcp` or `rtu-over-tcp`
 - serial RTU port and serial settings: configured per serial listener
-- function codes: `0x02`, `0x03` and `0x04`
+- function codes: `0x01`, `0x02`, `0x03` and `0x04`
 
 ### 5. Run checks
 
@@ -157,7 +157,7 @@ Configuration keys:
 
 Current limitations:
 
-- only read functions `0x02`, `0x03` and `0x04` are forwarded
+- only read functions `0x01`, `0x02`, `0x03` and `0x04` are forwarded
 - write requests are rejected
 - no end-to-end simulator or hardware integration test is included yet
 

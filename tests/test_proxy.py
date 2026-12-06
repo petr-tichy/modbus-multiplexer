@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pymodbus.exceptions import ConnectionException, ModbusIOException
 
 from modbus_multiplexer.proxy import (
+    READ_COILS,
     READ_DISCRETE_INPUTS,
     READ_HOLDING_REGISTERS,
     READ_INPUT_REGISTERS,
@@ -48,6 +49,11 @@ class FakeRtuClient:
 
     async def close(self) -> None:
         self.closed = True
+
+    async def read_coils(
+        self, address: int, count: int, *, device_id: int
+    ) -> FakeResponse:
+        return await self._read("coils", address, count, device_id)
 
     async def read_discrete_inputs(
         self, address: int, count: int, *, device_id: int
@@ -274,6 +280,38 @@ class ModbusProxyDispatcherTests(unittest.IsolatedAsyncioTestCase):
         await dispatcher.stop()
         self.assertEqual(result, [True, False, True])
         self.assertEqual(client.calls, [("discrete", 100, 3, 1)])
+
+    async def test_dispatcher_forwards_coils_trimmed_to_count(self) -> None:
+        client = FakeRtuClient()
+        # RTU bit responses are padded to a full byte.
+        client.response_factory = lambda _, address, count, device_id: FakeResponse(
+            registers=[],
+            bits=[False, True, True, False, True, False, False, False],
+        )
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(READ_COILS, 7, 5, device_id=4)
+
+        await dispatcher.stop()
+        self.assertEqual(result, [False, True, True, False, True])
+        self.assertEqual(client.calls, [("coils", 7, 5, 4)])
+
+    async def test_context_forwards_coil_exception_code(self) -> None:
+        client = FakeRtuClient()
+        client.response_factory = lambda _, address, count, device_id: FakeResponse(
+            registers=[], exception_code=ExcCodes.ILLEGAL_ADDRESS
+        )
+        dispatcher = ModbusProxyDispatcher(client, queue_size=10)
+        context = ProxyDeviceContext(dispatcher)
+        await dispatcher.start()
+
+        result = await context.async_getValues(READ_COILS, 7, 5)
+
+        await dispatcher.stop()
+        self.assertEqual(result, ExcCodes.ILLEGAL_ADDRESS)
+        self.assertEqual(client.calls, [("coils", 7, 5, 1)])
 
     async def test_context_forwards_discrete_input_exception_code(self) -> None:
         client = FakeRtuClient()
